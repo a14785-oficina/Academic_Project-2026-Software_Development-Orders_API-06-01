@@ -7,7 +7,7 @@ from sqlalchemy import (
     Boolean,
     ForeignKey,
 )
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.orm import declarative_base # ORM - Object Relational Mapping
 
 Base = declarative_base()
 db = create_engine("sqlite:///database.db")
