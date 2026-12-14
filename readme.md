@@ -3,7 +3,7 @@
 Projeto de estudo de uma API de encomendas de pizzaria, usando FastAPI, SQLAlchemy, SQLite e Alembic.
 
 > [!NOTE]
-> Este README descreve o código tal como está. `auth_routes.py` contém um erro de sintaxe que impede a importação da aplicação depois de as configurações de `main.py` serem processadas; se `ACCESS_TOKEN_EXPIRE_MINUTES` não for um inteiro, a conversão dessa variável falha ainda antes. Por isso, o servidor e `/docs` não ficam disponíveis até estas condições serem resolvidas. As restantes observações sobre rotas descrevem o fluxo do código e indicam quando dependem de corrigir esses bloqueios.
+> Este README descreve o código tal como está. A aplicação foi importada e iniciada nesta cópia em 2026-12-14 com valores de configuração de teste; o OpenAPI expôs cinco operações, duas rotas `GET` responderam `200` e `GET /` respondeu `404`. Isto não prova que os fluxos de escrita/autenticação funcionem. `ACCESS_TOKEN_EXPIRE_MINUTES` continua a ter de ser um inteiro válido; os valores de `SECRET_KEY` e `ALGORITHM` têm de estar definidos para assinar tokens. O Pydantic v2 também emite um aviso não fatal porque `UserSchema.Config` mantém a opção antiga `orm_mode`.
 
 O texto explicativo está em português europeu (pt-PT). Nomes de bibliotecas, identificadores do código, comandos e títulos oficiais mantêm a forma original, incluindo inglês dos EUA (en-US) quando aplicável.
 
@@ -31,7 +31,8 @@ O texto explicativo está em português europeu (pt-PT). Nomes de bibliotecas, i
   - [Testes](#8-testes-e-níveis-de-verificação)
     - [Matriz de testes](#matriz-inicial-de-testes-para-uma-futura-implementação)
   - [Análise guiada do erro de registo](#análise-guiada-do-erro-de-registo)
-    - [Protocolo de diagnóstico](#protocolo-de-diagnóstico-reprodutível)
+    - [Análise guiada da rota de login](#análise-guiada-da-rota-de-login)
+      - [Protocolo de diagnóstico](#protocolo-de-diagnóstico-reprodutível)
   - [Transações e caminhos da base de dados](#transações-e-caminhos-da-base-de-dados)
   - [Glossário técnico](#glossário-técnico)
   - [Ambiente e dependências](#9-ambiente-python-e-dependências)
@@ -60,8 +61,8 @@ O texto explicativo está em português europeu (pt-PT). Nomes de bibliotecas, i
 
 | Ficheiro ou pasta | Função |
 |---|---|
-| `main.py` | Define a aplicação FastAPI, carrega as variáveis de `.env`, configura o contexto de hash bcrypt e inclui os conjuntos de rotas; a importação falha quando tenta carregar `auth_routes.py` devido ao erro de sintaxe atual. |
-| `auth_routes.py` | Declara `GET /auth/`, `POST /auth/register`, `POST /auth/login`, `authenticate_user()` e `create_token()`. A expressão `dic_info {"sub": ...}` em `create_token()` não é sintaxe Python válida e impede a importação do módulo. |
+| `main.py` | Carrega variáveis de `.env`, configura o contexto de hash bcrypt, instancia FastAPI e inclui os conjuntos de rotas. A importação verificada funcionou com configuração inteira válida de `ACCESS_TOKEN_EXPIRE_MINUTES`. |
+| `auth_routes.py` | Declara `GET /auth/`, `POST /auth/register`, `POST /auth/login`, `authenticate_user()` e `create_token()`. A função de token usa `jwt.encode`; o login tem uma incompatibilidade porque a auxiliar devolve um booleano e a rota tenta aceder a `user.id`. |
 | `order_routes.py` | Declara `GET /orders/`, uma rota de demonstração, e `POST /orders/register_order`; esta última passa um único argumento ao construtor `Order`, que exige quatro. |
 | `dependencies.py` | Fornece a sessão SQLAlchemy usada pelas rotas. |
 | `models.py` | Define os modelos `User`, `Order` e `OrderItem` e o motor SQLAlchemy ligado ao SQLite. |
@@ -72,7 +73,7 @@ O texto explicativo está em português europeu (pt-PT). Nomes de bibliotecas, i
 | `.env` | Ficheiro local de variáveis de ambiente; não partilhe nem publique valores secretos. |
 | `readme.md` | Este guia de instalação, execução e estado do projeto. |
 
-O projeto não tem atualmente um `requirements.txt`, um ficheiro de bloqueio de versões nem um conjunto de testes automatizados. As instruções abaixo indicam diretamente os pacotes usados pelo código; como não há versões fixadas, instalações feitas em datas diferentes podem obter versões distintas. `python-jose` é necessário porque `auth_routes.py` importa `jose.jwt` e `jose.JWTError`; `python-multipart` não é necessário para o estado atual. `UserSchema`, `LoginSchema` e `OrderSchema` são usados pelas rotas de registo, login e criação de encomendas, respetivamente. Os esquemas Pydantic validam a entrada, mas não alinham por si só os campos `name`/`username`, os argumentos exigidos pelo construtor ORM ou o esquema físico da base de dados.
+O projeto não tem atualmente um `requirements.txt`, um ficheiro de bloqueio de versões nem um conjunto de testes automatizados. As instruções abaixo indicam diretamente os pacotes usados pelo código; como não há versões fixadas, instalações feitas em datas diferentes podem obter versões distintas. `python-jose` é necessário porque `auth_routes.py` importa `jose.jwt` e `jose.JWTError`; `python-multipart` não é necessário para o estado atual. `UserSchema`, `LoginSchema` e `OrderSchema` são usados pelas rotas de registo, login e criação de encomendas, respetivamente. Os esquemas Pydantic validam a entrada, mas não alinham por si só os campos `name`/`username`, os argumentos exigidos pelo construtor ORM ou o esquema físico da base de dados. A versão instalada de Pydantic v2 emitiu um aviso porque `UserSchema.Config` declara `orm_mode`, opção renomeada para `from_attributes`; isso não impediu a importação testada.
 
 ---
 
@@ -84,7 +85,7 @@ O projeto não tem atualmente um `requirements.txt`, um ficheiro de bloqueio de 
 | `orders` | `id`, `user`, `email`, `status`, `price` | `user` tem uma chave estrangeira para `users.id`; não há uma relação ORM configurada. |
 | `order_items` | `id`, `order`, `flavor`, `size`, `quantity` | `order` tem uma chave estrangeira para `orders.id`; não há uma relação ORM configurada. |
 
-`OrderSchema` aceita apenas `user_id`. Porém, `Order.__init__` exige `user`, `email`, `status` e `price` (este último tem valor predefinido), enquanto `POST /orders/register_order` chama `Order(order_schema.user_id)`. Depois de ultrapassado o erro de sintaxe global, esta chamada ainda falha por falta dos argumentos `email` e `status`; o esquema também não recolhe esses dados.
+`OrderSchema` aceita apenas `user_id`. Porém, `Order.__init__` exige `user`, `email`, `status` e `price` (este último tem valor predefinido), enquanto `POST /orders/register_order` chama `Order(order_schema.user_id)`. Ao chegar a essa linha, Python lança `TypeError` por falta dos argumentos `email` e `status`; o esquema também não recolhe esses dados.
 
 O construtor de `OrderItem` tenta chamar `get_unit_price`, que não está definido, para atribuir o resultado a `unit_price`; a chamada falha antes da atribuição, e a tabela também não declara uma coluna `unit_price`. Não crie instâncias desta classe assumindo que esse cálculo funciona.
 
@@ -96,13 +97,15 @@ Se o fluxo de registo chegar à construção do modelo, `password_crypt if user_
 
 ## Ficheiros locais e dados sensíveis
 
-`main.py` tenta carregar `.env` e lê `SECRET_KEY`, `ALGORITHM` e `ACCESS_TOKEN_EXPIRE_MINUTES`; o último valor assume 30 minutos se não estiver definido. Um valor não inteiro para `ACCESS_TOKEN_EXPIRE_MINUTES` causa `ValueError` durante a importação de `main.py`. `create_token()` contém código destinado a assinar um JWT com estas configurações, mas uma expressão mal formada impede a importação de `auth_routes.py`. Se essa falha de sintaxe for corrigida, a função ainda depende de `SECRET_KEY` e `ALGORITHM` válidos. O terminal Python do VS Code está configurado para carregar variáveis do ficheiro de ambiente. Não publique valores secretos nem use credenciais reais com este projeto.
+`main.py` tenta carregar `.env` e lê `SECRET_KEY`, `ALGORITHM` e `ACCESS_TOKEN_EXPIRE_MINUTES`; o último valor assume 30 minutos se não estiver definido. Um valor não inteiro para `ACCESS_TOKEN_EXPIRE_MINUTES` causa `ValueError` durante a importação de `main.py`. `create_token()` calcula uma expiração e chama `jwt.encode()` com `SECRET_KEY` e `ALGORITHM`; essa função não é uma constante fixa, mas o login não chega a usá-la com sucesso porque tenta obter `id` de um booleano. Sem valores válidos de chave e algoritmo, a assinatura pode falhar se a função for chamada. O terminal Python do VS Code está configurado para carregar variáveis do ficheiro de ambiente. Não publique valores secretos nem use credenciais reais com este projeto.
 
 O `.gitignore` atual contém as regras `schemas.py`, `.env` e `alembic`. Estas regras podem impedir que Git comece a rastrear `schemas.py` e os ficheiros de migração que ainda não estejam rastreados; não removem automaticamente ficheiros já rastreados. `git check-ignore -v -- schemas.py alembic/` permite verificar as regras aplicadas. O ficheiro também não ignora `.venv` nem bases de dados SQLite. Antes de partilhar o projeto, reveja as regras para incluir o código e as migrações necessários sem expor `.env`, `.venv` ou bases de dados locais. Não partilhe o conteúdo de `.env` nem de ficheiros SQLite.
 
 ---
 
 ## Base de dados e Alembic
+
+Importar `main.py` também não cria as tabelas: o código não chama `Base.metadata.create_all()`. A existência de um ficheiro SQLite, por si só, não prova que contenha as tabelas `users`, `orders` e `order_items`. Como a migração existente aponta para outro ficheiro, confirme o URL e o esquema antes de diagnosticar uma falha de consulta; não execute migrações exploratórias sobre bases de dados com dados que queira preservar.
 
 Atualmente, `alembic.ini` aponta para `pizzaria.db`, enquanto o motor SQLAlchemy configurado em `models.py` aponta para `database.db`. São ficheiros SQLite diferentes. Assim, `alembic upgrade head` atualiza `pizzaria.db`, mas a aplicação usa `database.db`; a migração atual não prepara o esquema da base de dados que a aplicação abre. Neste checkout existe `pizzaria.db`, mas ainda não existe necessariamente `database.db`: o motor SQLite pode criar o ficheiro quando a aplicação estabelece uma ligação pela primeira vez. Tenha esta diferença em conta antes de executar qualquer migração ou apagar bases de dados; este README preserva a configuração original.
 
@@ -112,11 +115,13 @@ Atualmente, `alembic.ini` aponta para `pizzaria.db`, enquanto o motor SQLAlchemy
 
 | Sintoma | Causa conhecida / ação |
 |---|---|
-| A aplicação não arranca e, após processar a configuração, a importação aponta para `auth_routes.py` | `create_token()` contém `dic_info {"sub": ...}` sem `=`, o que causa `SyntaxError` ao importar o módulo. Corrigir dependências ou bases de dados não corrige um erro de sintaxe. Enquanto persistir, nenhuma rota nem `/docs` fica disponível. |
 | A aplicação não arranca e a exceção aponta para a conversão da expiração | `ACCESS_TOKEN_EXPIRE_MINUTES` não é um inteiro válido; `main.py` converte o valor durante a importação. |
-| `GET /` responde `404` | Depois de corrigido o erro de importação e iniciado o servidor, não existe rota raiz; o FastAPI deverá disponibilizar a documentação em `/docs`. |
-| `POST /auth/register` com todos os parâmetros obrigatórios falha | Depois de corrigido o erro de sintaxe, a rota consulta `users.name`, mas o modelo define `users.username`; a resolução da coluna falha antes da consulta e do cálculo do hash. Se faltar um campo obrigatório, a validação do FastAPI rejeita o pedido com `422` antes de executar a função. |
-| `POST /auth/login` falha | Depois de corrigido o erro de sintaxe, `authenticate_user()` devolve `True` ou `False`, mas a rota tenta usar `user.id`; credenciais válidas levam a `AttributeError`, e credenciais inválidas geram `400`. A função de token contém uma tentativa de gerar JWT, mas não pode ser executada enquanto o módulo não for analisável. |
+| A aplicação importa, mas aparece um aviso de Pydantic | `UserSchema.Config` define `orm_mode`; no Pydantic v2, esta opção foi renomeada para `from_attributes`. O aviso observado não impediu a aplicação de arrancar, mas indica configuração antiga. |
+| `GET /` responde `404` | Não existe rota raiz. Este comportamento foi confirmado por pedido HTTP; use `/docs`, `/openapi.json` ou os caminhos de rota documentados. |
+| `POST /auth/register` com todos os parâmetros obrigatórios falha | `User.__table__.c.name` referencia uma coluna que não existe (`users.username` é a coluna do modelo). A falha ocorre ao construir a expressão ORM, antes de enviar a consulta SQL e calcular o hash. Se faltar um campo obrigatório, FastAPI rejeita o pedido com `422` antes de executar a função. |
+| `POST /auth/login` com credenciais inválidas responde `400` | Se a consulta à tabela `users` for executada com sucesso, `authenticate_user()` devolve `False` e a rota lança `HTTPException(400)`. Se a tabela não existir ou a base de dados não estiver acessível, a consulta pode falhar antes desse ramo. |
+| `POST /auth/login` com credenciais válidas falha | Se a tabela, o registo e a verificação de palavra-passe forem válidos, `authenticate_user()` devolve `True`, não o objeto `User`; `login()` tenta então ler `user.id` do booleano e causa `AttributeError`. `create_token()` tem código para assinar um JWT, mas essa chamada é antecedida pelo erro de atributo. |
+| Uma consulta falha antes da lógica de autenticação | A aplicação usa `database.db`, mas não cria as tabelas automaticamente; a migração Alembic configurada aponta para `pizzaria.db`. Uma tabela ausente pode causar uma falha de base de dados antes dos ramos de credenciais da rota. |
 | `POST /orders/register_order` falha | `OrderSchema` fornece apenas `user_id`; a rota chama `Order()` sem os argumentos `email` e `status` exigidos pelo modelo. |
 | `active` é enviado como `null` no registo | Depois de ultrapassada a falha anterior da consulta, o código pode substituir o hash da palavra-passe por `None` no construtor, embora a coluna `password` não aceite nulos. |
 | Uma migração parece não alterar a base de dados da aplicação | O Alembic usa `pizzaria.db` e a aplicação usa `database.db`; são ficheiros diferentes. |
@@ -124,15 +129,15 @@ Atualmente, `alembic.ini` aponta para `pizzaria.db`, enquanto o motor SQLAlchemy
 | `schemas.py` parece não resolver o registo | `UserSchema` é usado pela rota de registo, mas continua a expor `name`; a consulta ORM usa `User.__table__.c.name`, inexistente no modelo `username`. |
 | Alterações de esquema ou migração não aparecem em Git | `.gitignore` pode ignorar ficheiros ainda não rastreados em `schemas.py` e na pasta `alembic`; confirme com `git check-ignore -v` e reveja as regras antes de partilhar o código. |
 
-Estes problemas são do código/configuração atual; reinstalar as dependências não os corrige. No estado atual, o erro de sintaxe impede a aplicação de iniciar e servir `/docs`. Depois de corrigido, ainda será necessário resolver as falhas independentes de contrato, lógica e persistência descritas acima.
+Estes problemas são do código/configuração atual; reinstalar as dependências não os corrige. A aplicação importou e serviu documentação e rotas `GET` durante a validação desta revisão, com configuração de teste válida. Isso não demonstra que o esquema SQLite necessário exista nem que as rotas de escrita/autenticação funcionem.
 
 #### Matriz de decisão para resolução de problemas
 
 | Evidência | Correção adequada | O que não fazer |
 |---|---|---|
-| Erro de sintaxe ao importar `auth_routes.py` | Corrigir a expressão Python e repetir uma verificação de sintaxe | Reinstalar dependências ou executar Alembic |
+| Erro de sintaxe ao importar um módulo | Corrigir a expressão apontada pelo traceback e repetir uma verificação de sintaxe | Reinstalar dependências ou executar Alembic sem evidência |
 | Importação falha, módulo/pacote em falta ou `pip check` mostra conflitos | Reparar ou reinstalar apenas `.venv` | Apagar bases de dados ou executar Alembic |
-| Importação e `/docs` funcionam depois da correção de sintaxe, mas uma rota falha | Rever traceback, contrato HTTP, consulta ORM e modelo | Reinstalar pacotes repetidamente |
+| Importação e `/docs` funcionam, mas uma rota falha | Rever traceback, contrato HTTP, consulta ORM e modelo | Reinstalar pacotes repetidamente |
 | FastAPI responde `422` antes da função da rota | Corrigir ou fornecer os parâmetros obrigatórios no formato real da API | Investigar a base de dados antes de validar o pedido |
 | Alembic termina sem apresentar erro, mas a aplicação não vê as tabelas | Confirmar os URLs, os diretórios de trabalho e os ficheiros SQLite | Executar `downgrade` ou `reset` sem cópia de segurança |
 | A aplicação precisa de dados reais já existentes | Preservar a cópia de segurança e corrigir o código/esquema | Usar os procedimentos opcionais de eliminação de bases |
@@ -153,7 +158,7 @@ Depois de estudar esta secção, deverá conseguir:
 1. Descrever o caminho de um pedido HTTP desde o cliente até à rota FastAPI.
 2. Distinguir rota, validação, dependência, modelo ORM, sessão e transação.
 3. Explicar a diferença entre modelos SQLAlchemy e migrações Alembic.
-4. Distinguir um bloqueio de importação global de uma falha numa rota, depois de a aplicação poder arrancar.
+4. Distinguir falhas de configuração/importação de falhas que ocorrem dentro de uma rota.
 5. Distinguir o cálculo de hashes de palavras-passe da gestão de segredos e da autenticação.
 6. Planear testes que verifiquem comportamento, e não apenas instalação.
 
@@ -163,7 +168,7 @@ Depois de estudar esta secção, deverá conseguir:
 
 Uma API recebe pedidos HTTP e devolve respostas HTTP. Um pedido contém, entre outros elementos, um método (`GET`, `POST`), um caminho, cabeçalhos e, quando aplicável, parâmetros ou um corpo. A resposta inclui um código de estado e, frequentemente, um corpo JSON.
 
-Neste projeto, `main.py` define a aplicação FastAPI e inclui dois conjuntos de rotas. Estes agrupam operações por domínio: autenticação usa o prefixo `/auth` e encomendas usa `/orders`. A função associada a `GET /orders/` devolve atualmente apenas uma mensagem; `POST /orders/register_order` tenta criar uma encomenda, mas os argumentos fornecidos não correspondem ao construtor do modelo. No estado atual, o erro de sintaxe em `auth_routes.py` impede que `main.py` carregue a aplicação.
+Neste projeto, `main.py` define a aplicação FastAPI e inclui dois conjuntos de rotas. Estes agrupam operações por domínio: autenticação usa o prefixo `/auth` e encomendas usa `/orders`. A função associada a `GET /orders/` devolve atualmente apenas uma mensagem; `POST /orders/register_order` tenta criar uma encomenda, mas os argumentos fornecidos não correspondem ao construtor do modelo. A importação e o arranque foram verificados com configuração válida; isto não prova que as operações de escrita estejam funcionais.
 
 Um percurso simplificado do pedido é:
 
@@ -179,9 +184,9 @@ Cliente
 
 O fluxo concreto pode terminar antes de chegar à base de dados. No erro de registo, a referência à coluna inexistente falha enquanto a consulta SQLAlchemy é construída; não é necessário que o SQLite execute SQL para ocorrer essa exceção.
 
-Quando a aplicação consegue ser importada, o FastAPI gera o esquema OpenAPI a partir das rotas e dos parâmetros declarados e apresenta uma interface de exploração em `/docs`. O erro de sintaxe atual impede esse carregamento. Mesmo depois de corrigido, o OpenAPI documenta a interface que o código expõe; **não garante** que a lógica da operação esteja correta ou que a base de dados tenha sido migrada.
+O FastAPI gera o esquema OpenAPI a partir das rotas e dos parâmetros declarados e apresenta uma interface de exploração em `/docs`. Nesta revisão, `/openapi.json` foi consultado e expôs cinco caminhos: `/auth/`, `/auth/register`, `/auth/login`, `/orders/` e `/orders/register_order`. O OpenAPI documenta a interface que o código expõe; **não garante** que a lógica da operação esteja correta ou que a base de dados tenha sido migrada.
 
-**Leitura aplicada ao projeto:** depois de corrigir a sintaxe, abra `/docs` e compare os métodos e caminhos com [Rotas disponíveis](#rotas-disponíveis). Antes disso, a primeira investigação deve ser o erro de importação, não o `404` da rota raiz nem uma falha de execução de rota.
+**Leitura aplicada ao projeto:** abra `/docs` e compare os métodos e caminhos com [Rotas disponíveis](#rotas-disponíveis). A rota `/` não está definida e respondeu `404` durante o teste; esse resultado é diferente de uma exceção dentro de uma rota existente.
 
 ---
 
@@ -261,9 +266,9 @@ Neste repositório, `models.py` abre `sqlite:///database.db`, enquanto `alembic.
 
 ### 6. Palavras-passe, hash e gestão de segredos
 
-O cálculo de um hash de palavra-passe não é encriptação reversível: o sistema guarda um verificador derivado da palavra-passe. Para verificar uma tentativa posterior, a biblioteca usa o hash guardado e o algoritmo apropriado para validar a palavra-passe candidata. Dois cálculos da mesma palavra-passe podem gerar hashes diferentes porque cada um usa um sal criptográfico aleatório. Um algoritmo apropriado para palavras-passe também aplica um custo computacional; a biblioteca deve gerir estes detalhes corretamente. `CRYPT_CONTEXT` configura Passlib para bcrypt. No estado atual, a aplicação não chega a importar devido ao erro de sintaxe em `auth_routes.py`; mesmo depois de corrigido, a rota de registo tenta resolver a coluna inválida `users.name` antes de calcular o hash.
+O cálculo de um hash de palavra-passe não é encriptação reversível: o sistema guarda um verificador derivado da palavra-passe. Para verificar uma tentativa posterior, a biblioteca usa o hash guardado e o algoritmo apropriado para validar a palavra-passe candidata. Dois cálculos da mesma palavra-passe podem gerar hashes diferentes porque cada um usa um sal criptográfico aleatório. Um algoritmo apropriado para palavras-passe também aplica um custo computacional; a biblioteca deve gerir estes detalhes corretamente. `CRYPT_CONTEXT` configura Passlib para bcrypt. A função de registo pretende calcular o hash, mas a consulta anterior à criação do modelo falha ao referenciar `users.name`; por isso, esse fluxo não chega à chamada de `CRYPT_CONTEXT.hash()`.
 
-`SECRET_KEY`, `ALGORITHM` e `ACCESS_TOKEN_EXPIRE_MINUTES` são carregadas de `.env`. A função `create_token()` tenta criar uma data de expiração e assinar um JWT, mas o erro de sintaxe na construção de `dic_info` impede a importação do módulo. Depois de corrigida a sintaxe, a autenticação continua incompleta: `authenticate_user()` devolve um booleano e a rota tenta aceder a `user.id`; além disso, a geração depende de uma chave e de um algoritmo válidos. Uma variável chamada `SECRET_KEY` não cria, por si só, autenticação, autorização ou proteção de sessões. Não inclua segredos em código, URLs, capturas de ecrã, histórico do repositório ou documentação pública.
+`SECRET_KEY`, `ALGORITHM` e `ACCESS_TOKEN_EXPIRE_MINUTES` são carregadas de `.env`. `create_token()` prepara uma data de expiração e usa `jwt.encode()` para assinar um JWT; a função depende de uma chave e de um algoritmo válidos. No login, a chamada de token não é alcançada com credenciais válidas porque `authenticate_user()` devolve um booleano e a rota tenta aceder a `user.id`. Uma variável chamada `SECRET_KEY` não cria, por si só, autenticação, autorização ou proteção de sessões. Não inclua segredos em código, URLs, capturas de ecrã, histórico do repositório ou documentação pública.
 
 Este projeto é educativo e não está pronto para processar credenciais reais. Para uma aplicação real, reveja as recomendações atuais de armazenamento de palavras-passe, gestão de segredos, limitação de pedidos, mensagens de erro e proteção contra abuso antes de implementar autenticação.
 
@@ -271,7 +276,7 @@ Este projeto é educativo e não está pronto para processar credenciais reais. 
 
 ### 7. Erros, códigos de estado e observabilidade
 
-Os códigos HTTP comunicam o resultado geral ao cliente. Neste momento, porém, o erro de sintaxe em `auth_routes.py` impede a aplicação de arrancar e de emitir respostas HTTP. Depois de resolvido, um `404` indicará que o caminho não corresponde a uma operação disponível (a rota `/` não está definida); um `500` indicará uma falha inesperada durante o processamento, como a referência inválida a `users.name` no registo, e não provará que a instalação de dependências esteja errada.
+Os códigos HTTP comunicam o resultado geral ao cliente. Nesta revisão, a aplicação arrancou e respondeu às rotas de leitura; `/` não está definido e respondeu `404`. Um `500` numa rota existente indica uma exceção não tratada durante o processamento, como a referência inválida a `users.name` no registo, e não prova que a instalação de dependências esteja errada.
 
 O diagnóstico deve começar pelo pedido que falhou e pelo traceback correspondente no terminal do servidor. Compare a rota, os parâmetros documentados, o modelo e a migração. Não use reinstalação de pacotes como resposta automática a qualquer erro: reinstalar pode corrigir um ambiente incoerente, mas não corrige nomes de colunas, lógica incompleta nem uma URL de base de dados divergente.
 
@@ -283,18 +288,18 @@ Ao registar erros numa aplicação real, evite guardar palavras-passe, tokens, c
 
 | Situação observada ou esperada | Código | Interpretação |
 |---|---:|---|
-| A aplicação tenta importar `auth_routes.py` | `SyntaxError` no servidor | `dic_info {"sub": ...}` não é uma atribuição Python válida; nenhuma rota HTTP fica disponível. |
-| Caminho sem rota, como `GET /`, após corrigir a importação | `404` | Não existe operação registada para esse caminho. |
-| Falta um parâmetro obrigatório numa rota, após corrigir a importação | `422` | O FastAPI rejeita o pedido durante a validação, antes de executar a função da rota. |
-| A consulta de registo tenta aceder à coluna inexistente `users.name`, após corrigir a importação | `500` | A resolução da coluna ORM lança uma exceção não tratada antes de executar a consulta e de calcular o hash. |
-| Um utilizador é criado com sucesso em `/auth/register` | Atualmente `200` HTTP, apenas se os bloqueios anteriores forem resolvidos | A função inclui `status_code: 201` no corpo JSON, mas não define `status_code=201` na resposta. |
-| Um utilizador já existente é detetado | `400`, apenas se a consulta for corrigida | A implementação lança `HTTPException(status_code=400)` no ramo duplicado. |
-| Credenciais inválidas em `/auth/login` | `400`, apenas se a importação e a consulta funcionarem | A implementação lança `HTTPException(status_code=400, detail="Invalid email or password")`. |
-| Credenciais válidas em `/auth/login` | Sem resposta funcional | `authenticate_user()` devolve `True`, mas a rota tenta usar `user.id`, causando `AttributeError`. |
-| `POST /orders/register_order` chega à chamada do construtor | Erro Python por argumentos em falta | A rota fornece `user_id` como único argumento, mas `Order` exige também `email` e `status`. |
+| `main.py` carrega um `ACCESS_TOKEN_EXPIRE_MINUTES` não inteiro | Sem resposta HTTP; falha de importação (`ValueError`) | `main.py` converte a variável para `int` durante o carregamento. |
+| Caminho sem rota, como `GET /` | `404` | Não existe operação registada para esse caminho; comportamento confirmado nesta revisão. |
+| Falta um parâmetro obrigatório numa rota | `422` | FastAPI rejeita o pedido durante a validação, antes de executar a função da rota. |
+| A consulta de registo tenta aceder à coluna inexistente `users.name` | `500` | A resolução da coluna ORM lança uma exceção antes de enviar a consulta SQL ou calcular o hash. |
+| Um utilizador é criado com sucesso em `/auth/register` | Atualmente `200` HTTP, se os bloqueios da rota forem corrigidos | A função inclui `status_code: 201` no corpo JSON, mas não define `status_code=201` na resposta. |
+| Um utilizador já existente é detetado | `400`, se a consulta anterior for corrigida e encontrar duplicado | A implementação lança `HTTPException(status_code=400)` no ramo duplicado; a mensagem menciona o email mesmo que a condição também procure o nome. |
+| Credenciais inválidas em `/auth/login` | `400`, se a consulta à tabela `users` funcionar | A implementação lança `HTTPException(status_code=400, detail="Invalid email or password")`. Se a tabela não existir ou a ligação falhar, a consulta pode lançar outro erro antes desse ramo. |
+| Credenciais válidas em `/auth/login` | `500` por exceção não tratada, se consulta e verificação funcionarem | `authenticate_user()` devolve `True`, mas a rota tenta usar `user.id`; o booleano não tem esse atributo. |
+| `POST /orders/register_order` chega à chamada do construtor | `500` por erro Python não tratado | A rota fornece `user_id` como único argumento, mas `Order` exige também `email` e `status`. |
 | Um pedido não pode ser concluído por conflito com o estado existente | Em geral `409` | Convenção comum para conflito, por exemplo identificador já utilizado; a rota atual não usa este código. |
 
-As respostas descritas para as rotas são condicionais: o erro de sintaxe atual impede a aplicação de arrancar. Mesmo depois de corrigido, o `201` do registo continua apenas dentro do corpo JSON, não como código HTTP efetivo. A rota de login também devolve uma tupla `(dict, 200)`; o segundo elemento não configura o estado HTTP, que permanece o predefinido, e a tupla é tratada como conteúdo da resposta.
+As respostas descritas para rotas de escrita dependem de a execução chegar aos respetivos ramos. O `201` do registo está apenas dentro do corpo JSON, não como código HTTP efetivo. A rota de login também devolve uma tupla `(dict, 200)`; o segundo elemento não configura o estado HTTP, que permanece o predefinido, e a tupla é serializada como conteúdo da resposta. O login bem-sucedido não chega a esse `return` no estado atual porque falha antes ao aceder a `user.id`.
 
 ---
 
@@ -306,7 +311,7 @@ Os métodos comunicam a intenção da operação, não apenas o tipo de função
 - `POST` é usado frequentemente para submeter dados ou criar recursos, mas não é idempotente por definição: repetir um pedido pode repetir o efeito.
 - Idempotência significa que repetir o mesmo pedido produz o mesmo efeito pretendido no estado do servidor; não significa necessariamente que as respostas sejam byte a byte iguais.
 
-As rotas `GET` deste projeto devolvem apenas mensagens demonstrativas. No estado atual, a aplicação não importa devido ao erro de sintaxe em `auth_routes.py`. Depois de corrigido, `POST /auth/register` falha na resolução ORM de `users.name` antes de calcular o hash ou inserir o utilizador; `POST /auth/login` recebe um booleano de `authenticate_user()` e tenta ler `user.id`; `create_order()` chama `Order()` sem os argumentos requeridos. A função de token contém uma tentativa de gerar JWT, mas não funciona até a sintaxe ser corrigida e a autenticação ser alinhada com o objeto de utilizador. Nenhuma destas operações está pronta para uso real. Para operações de criação robustas, a API deve documentar a resposta de sucesso, conflitos, validação e a política para pedidos repetidos.
+As rotas `GET` deste projeto devolvem mensagens demonstrativas; ambas foram verificadas com resposta `200`. A aplicação importa e inicia com configuração válida, mas isto não torna as operações de escrita funcionais: `POST /auth/register` referencia `users.name` antes de calcular o hash ou inserir o utilizador; `POST /auth/login` recebe um booleano de `authenticate_user()` e tenta ler `user.id`; `create_order()` chama `Order()` sem os argumentos requeridos. `create_token()` contém código de assinatura JWT, mas o login não chega a usá-lo com sucesso. Nenhuma destas operações está pronta para uso real. Para operações de criação robustas, a API deve documentar a resposta de sucesso, conflitos, validação e a política para pedidos repetidos.
 
 ---
 
@@ -317,9 +322,9 @@ Esta cópia de trabalho não contém um conjunto de testes automatizados. As ver
 | Verificação | O que demonstra | O que não demonstra |
 |---|---|---|
 | `pip check` | Que as dependências instaladas não declaram conflitos conhecidos. | Que a aplicação ou as rotas funcionam. |
-| Importar `main` | Que os módulos carregam no ambiente atual. | A importação falha atualmente por um `SyntaxError` em `auth_routes.py`; mesmo quando funcionar, não prova que as operações de base de dados estejam corretas. |
+| Importar `main` | Que os módulos carregam no ambiente atual. | Nesta revisão, a importação funcionou com `ACCESS_TOKEN_EXPIRE_MINUTES` inteiro e configurações de teste; isso não prova que as operações de base de dados estejam corretas. Um valor de expiração não inteiro ainda causa `ValueError`. |
 | Criar e verificar um hash bcrypt | Que a implementação bcrypt funciona com a configuração atual. | Que o registo, início de sessão ou autorização funcionam. |
-| Abrir `/docs` | Que o servidor está acessível e expõe o esquema OpenAPI, depois de a aplicação poder ser importada. | A sintaxe atual impede o arranque; mesmo quando `/docs` abrir, isso não prova que cada rota execute sem erros. |
+| Abrir `/docs` | Que o servidor está acessível e expõe o esquema OpenAPI. | Foi verificado nesta revisão, mas não prova que cada rota execute sem erros. |
 | Testes de rota e persistência | Podem verificar entradas, respostas, erros e efeitos na base de dados. | Exigem um ambiente de teste isolado e dados controlados. |
 
 Um futuro conjunto de testes deve usar uma base de dados temporária/de teste, não a base de dados local do utilizador. Os testes devem cobrir casos válidos, inválidos, duplicados, falhas de persistência e encerramento de sessões sem depender de credenciais reais.
@@ -340,43 +345,57 @@ Um futuro conjunto de testes deve usar uma base de dados temporária/de teste, n
 | Campo opcional com `null` | `active: null` no registo | Deve ser rejeitado ou normalizado para `True`/`False`; não pode transformar o hash numa palavra-passe nula. |
 | Falha transacional | Erro durante a escrita ou confirmação | Alterações incompletas revertidas e sessão libertada. |
 
-Esta matriz é uma proposta para uma implementação futura, não uma afirmação de que esses casos passam hoje. A aplicação atual tem primeiro uma falha de sintaxe; depois dela existem falhas de lógica anteriores à persistência.
+Esta matriz é uma proposta para uma implementação futura, não uma afirmação de que esses casos passam hoje. A aplicação importa e serve rotas de leitura, mas as falhas de lógica descritas impedem os principais fluxos de escrita/autenticação.
 
 ---
 
 ### Análise guiada do erro de registo
 
-Este caso ilustra como decompor uma falha por camadas, em vez de começar por reinstalar dependências:
+Este caso ilustra como decompor uma falha por camadas, em vez de começar por reinstalar dependências. A sequência abaixo descreve um pedido com corpo completo e pressupõe que o servidor está a correr:
 
-1. **Importação:** antes de haver uma interface HTTP, `auth_routes.py` tem de ser analisável. A expressão `dic_info {"sub": ...}` em `create_token()` causa `SyntaxError` e impede o arranque atual.
-2. **Interface HTTP:** depois de corrigida a sintaxe, o OpenAPI mostra `UserSchema` como corpo JSON, com `name`, `email` e `password` obrigatórios e `active`/`admin` opcionais.
-3. **Validação Pydantic:** FastAPI converte o JSON para `UserSchema` e valida tipos/campos antes de executar a rota.
-4. **Resolução da dependência:** FastAPI chama `get_session`, que cria e disponibiliza uma sessão SQLAlchemy.
-5. **Execução da rota:** a função tenta construir uma consulta que compara `User.__table__.c.name` e `email`.
-6. **Resolução do modelo:** a tabela `users` declara `username`, não `name`; a resolução da coluna inexistente falha no código ORM.
-7. **Exceção:** nenhuma consulta SQL válida é enviada para a base de dados e o hash bcrypt ainda não é calculado.
-8. **Efeito observável:** depois de o erro de sintaxe global ser resolvido, o cliente recebe `500` numa execução não controlada pela rota; a sessão termina pelo `finally` da dependência.
-9. **Bifurcação adicional:** a rota detetaria um utilizador existente com `400`, mas esse ramo só pode ser alcançado depois de corrigida a consulta; a resposta de sucesso inclui `201` dentro do JSON sem alterar o código HTTP real, que é `200`.
+1. **Importação e arranque:** nesta revisão, `main.py` e os routers foram importados e o servidor respondeu. A conversão de `ACCESS_TOKEN_EXPIRE_MINUTES` ainda pode impedir o arranque se o valor não for inteiro.
+2. **Interface HTTP:** `POST /auth/register` usa `UserSchema` como corpo JSON. `name`, `email` e `password` são obrigatórios; `active` e `admin` têm valores predefinidos.
+3. **Validação Pydantic:** FastAPI converte o JSON para `UserSchema` e valida tipos/campos antes de executar a rota. Se faltar um campo obrigatório, espera-se `422` sem executar o corpo da função.
+4. **Resolução da dependência:** FastAPI chama `get_session`, que cria uma sessão SQLAlchemy e entrega-a à rota.
+5. **Construção da consulta:** a rota chama `session.query(User)` e tenta formar um filtro com `User.__table__.c.name` e `email`.
+6. **Discrepância do modelo:** `users` declara `username`, não `name`; a resolução de `User.__table__.c.name` falha antes de a consulta ser enviada ao SQLite.
+7. **Efeito da falha:** o hash bcrypt ainda não foi calculado, nenhum objeto `User` foi adicionado e `commit()` não foi chamado. A exceção não tratada torna-se uma resposta `500`.
+8. **Fecho da sessão:** o gerador `get_session()` executa o `finally` e fecha a sessão após a exceção.
+9. **Ramos que não são alcançados:** o ramo de duplicado (`400`) e a inserção de sucesso só são alcançáveis após corrigir a consulta. Se o fluxo de sucesso fosse alcançado, o `201` atual apareceria no corpo JSON, enquanto o estado HTTP continuaria `200`.
 
-Esta cadeia causal começa pelo primeiro bloqueio reproduzível: o erro de sintaxe. Depois de resolvido, atualizar `pip`, instalar bcrypt ou criar tabelas não altera o nome da coluna referida pela rota. Uma correção deve alinhar contrato HTTP, modelo e consulta; depois precisa de ser verificada com testes isolados.
+Atualizar `pip`, instalar bcrypt ou criar tabelas não altera o nome da coluna referida pela rota. Uma correção deve alinhar o contrato HTTP, o modelo e a consulta; depois precisa de ser verificada com testes isolados.
 
 **Exercício:** para cada etapa acima, indique o ficheiro que contém a evidência e classifique o problema como contrato, dependência, lógica Python, mapeamento ORM, esquema físico ou ambiente. Mais do que uma camada pode estar envolvida, mas a causa imediata deve ser identificada com precisão.
+
+### Análise guiada da rota de login
+
+Esta análise segue a implementação atual de `POST /auth/login`; não descreve uma versão corrigida. O pedido tem de conter `email` e `password`, conforme `LoginSchema`. A validação do corpo ocorre antes de entrar na função da rota.
+
+1. **A dependência fornece a sessão:** FastAPI resolve `session=Depends(get_session)`. O gerador em `dependencies.py` cria uma sessão SQLAlchemy e fecha-a no bloco `finally`, inclusive se a rota lançar uma exceção.
+2. **A rota chama a auxiliar:** `login()` passa o email, a palavra-passe e a sessão para `authenticate_user()`. Embora a auxiliar também declare `Depends(get_session)` como valor predefinido, nesta chamada é fornecida a sessão real explicitamente; chamar a auxiliar diretamente sem a sessão não faria essa expressão ser resolvida por FastAPI.
+3. **A auxiliar consulta e verifica:** `authenticate_user()` procura um `User` pelo email. Se não encontrar registo, devolve `False`; se a verificação bcrypt falhar, também devolve `False`. Se a verificação passar, devolve `True` — não devolve o objeto `User`.
+4. **Credenciais inválidas:** quando a consulta à base de dados termina normalmente, `False` leva a `HTTPException(400, detail="Invalid email or password")`. Uma tabela ausente ou uma falha de ligação interrompe o fluxo antes desta resposta.
+5. **Credenciais válidas:** a rota recebe o booleano `True` e tenta avaliar `user.id`. Um booleano não tem esse atributo, por isso ocorre `AttributeError`; a chamada a `create_token()` não é alcançada. A chave JWT não corrige esta incompatibilidade de tipo.
+6. **Resposta que seria devolvida se o fluxo prosseguisse:** o código contém `return {"message": ..., "access_token": ..., "token_type": "bearer"}, 200`. FastAPI serializa esse tuplo como uma lista JSON com dois elementos; o segundo elemento não configura o código HTTP. Numa verificação isolada, ao substituir temporariamente a auxiliar e a função de token por valores de teste, a resposta foi HTTP `200` com o corpo `[{"message":"User logged in with success","access_token":"example-test-token","token_type":"bearer"},200]`. Esse teste confirma a serialização da resposta, **não** a autenticação nem a emissão real de tokens.
+7. **Como orientar uma correção:** a auxiliar deve devolver o `User` autenticado ou `None`; a rota deve distinguir esses resultados e só depois assinar o token. O estado HTTP deve ser configurado pelo parâmetro `status_code` da rota ou por uma resposta FastAPI apropriada, em vez de acrescentar `, 200` ao tuplo devolvido. Estas são orientações de correção, não alterações feitas ao código.
+
+Os pedidos de teste deste percurso não consultaram nem alteraram uma base de dados real: para observar o formato da resposta, foram substituídas apenas as duas funções chamadas antes do retorno. O percurso de autenticação com consulta SQL e verificação bcrypt não foi validado.
 
 #### Protocolo de diagnóstico reprodutível
 
 Use este protocolo quando uma rota falhar. O objetivo é obter evidência suficiente sem alterar dados:
 
-1. **Registe a observação:** mensagem de erro e comando de arranque; não copie palavras-passe, tokens nem cadeias de consulta sensíveis.
-2. **Confirme a sintaxe e a importação:** neste estado, `auth_routes.py` contém uma expressão inválida em `create_token()`. Enquanto a importação falhar, não há pedido HTTP para diagnosticar.
-3. **Depois de a aplicação arrancar, registe o pedido:** método, caminho, código de estado e hora aproximada.
+1. **Registe a observação:** método, caminho, código e hora aproximada, ou a mensagem de arranque; não copie palavras-passe, tokens nem valores de configuração.
+2. **Confirme a configuração e a importação:** verifique se `ACCESS_TOKEN_EXPIRE_MINUTES` é inteiro e leia a primeira exceção de importação. Nesta revisão, a importação com configuração de teste válida foi bem-sucedida.
+3. **Registe o pedido:** método, caminho e código de estado. Distingua, por exemplo, `GET /` (`404`) de `GET /auth/` (`200`).
 4. **Verifique a interface:** consulte `/docs` ou `/openapi.json` para confirmar campos obrigatórios e localização dos parâmetros.
 5. **Localize a primeira exceção:** leia o traceback do servidor desde a última linha até à primeira linha que aponta para código do projeto.
-6. **Confirme o contrato interno:** compare os nomes de campos usados pela rota com as colunas em `models.py` e com os argumentos dos construtores.
-7. **Só depois investigue a base de dados:** confirme o URL, o diretório de trabalho e o esquema do ficheiro correto; não aplique migrações como tentativa exploratória.
-8. **Classifique a correção:** sintaxe, ambiente, contrato HTTP, lógica, modelo, esquema, configuração ou dados. Uma correção deve visar a primeira causa comprovada, não apenas o último sintoma.
+6. **Confirme o contrato interno:** compare os nomes de campos usados pela rota com as colunas em `models.py`, e compare chamadas com os argumentos dos construtores.
+7. **Investigue a base de dados apenas quando a execução lá chegar:** confirme o URL, o diretório de trabalho e o esquema do ficheiro correto; não aplique migrações como tentativa exploratória.
+8. **Classifique a correção:** ambiente, sintaxe, contrato HTTP, lógica, modelo, esquema, configuração ou dados. Uma correção deve visar a primeira causa comprovada, não apenas o último sintoma.
 9. **Defina uma verificação segura:** reproduza o caso num ambiente e numa base temporária apropriados; confirme também que outros caminhos não foram afetados.
 
-**Regra de evidência:** a aplicação atualmente não importa devido à sintaxe inválida. Depois de corrigida, uma importação bem-sucedida prova apenas que os módulos carregaram; se `/docs` responder, isso prova apenas que o servidor expõe o esquema. Nenhuma destas observações prova que a rota executa corretamente ou que o esquema da base de dados corresponde aos modelos.
+**Regra de evidência:** nesta revisão, a importação, `/docs`, `/openapi.json`, `GET /auth/`, `GET /orders/` e o `404` da raiz foram verificados. Isso prova que o servidor consegue arrancar e responder a esses pedidos; não prova que o esquema da base de dados exista ou que as rotas `POST` funcionem.
 
 ---
 
@@ -428,7 +447,7 @@ Usar `python -m pip` através do executável de `.venv` ajuda a garantir que os 
 
 Avance por etapas e registe o que observou:
 
-1. **Explorar a interface:** depois de corrigir a sintaxe em `auth_routes.py`, abra `/docs` e compare o OpenAPI com as funções dos conjuntos de rotas. Identifique método, caminho, parâmetros, respostas e etiquetas.
+1. **Explorar a interface:** abra `/docs` e compare o OpenAPI com as funções dos conjuntos de rotas. Identifique método, caminho, parâmetros, respostas e etiquetas; a documentação responde, mas não garante que as operações de escrita funcionem.
 2. **Traçar um pedido:** siga uma chamada desde `main.py`, pelo conjunto de rotas e pela dependência até ao modelo. Desenhe o percurso sem alterar código.
 3. **Mapear os dados:** desenhe `users`, `orders` e `order_items`, assinale chaves primárias/estrangeiras e liste campos que faltam ou não estão mapeados. Compare também `OrderSchema` com os argumentos de `Order.__init__` e com a chamada em `create_order()`.
 4. **Investigar uma falha:** explique por que `users.name` não corresponde a `users.username`; indique em que camada o erro surge e que evidência do traceback o confirma.
@@ -445,7 +464,7 @@ Para qualquer alteração futura, altere uma camada de cada vez, confirme os efe
 
 Responda primeiro sem consultar o glossário. Uma resposta completa deve citar evidência do código ou do OpenAPI e distinguir comportamento atual de recomendação:
 
-1. Que erro impede a aplicação de arrancar neste momento? Depois de o corrigir, por que `GET /` pode devolver `404` enquanto `/auth/register` pode devolver `500`?
+1. Que configuração pode impedir o arranque se tiver um valor inválido? Por que `GET /` devolve `404`, enquanto `POST /auth/register` pode devolver `500` por uma falha dentro da rota?
 2. O que acontece se faltar `email` no pedido de registo? A função da rota já começou?
 3. Em que ponto o erro `users.name` ocorre? A palavra-passe já foi transformada em hash?
 4. Qual é a diferença entre fechar uma sessão, confirmar uma transação e reverter uma transação?
@@ -560,7 +579,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ### Iniciar a aplicação no Windows
 
 > [!WARNING]
-> A instalação das dependências não corrige o erro de sintaxe atual em `auth_routes.py` (`dic_info {"sub": ...}`). Se `ACCESS_TOKEN_EXPIRE_MINUTES` não for um inteiro, a configuração também falha antes da importação das rotas. Enquanto existir qualquer um destes erros, `/docs` não fica disponível.
+> A aplicação iniciou na validação desta revisão com `ACCESS_TOKEN_EXPIRE_MINUTES` inteiro e configurações de teste. Se `ACCESS_TOKEN_EXPIRE_MINUTES` não for inteiro, a conversão em `main.py` falha antes de o servidor iniciar. O Pydantic v2 pode emitir um aviso não fatal devido à opção `orm_mode` em `UserSchema.Config`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn main:app --reload
@@ -630,7 +649,7 @@ if ($LASTEXITCODE -ne 0) { throw "A verificação das dependências falhou." }
 if ($LASTEXITCODE -ne 0) { throw "A verificação bcrypt falhou." }
 ```
 
-O último comando verifica apenas que Passlib e bcrypt conseguem criar e verificar um hash de teste; não importa a aplicação nem executa consultas à base de dados. A aplicação continua sem poder arrancar enquanto persistir o erro de sintaxe em `auth_routes.py`.
+O último comando verifica apenas que Passlib e bcrypt conseguem criar e verificar um hash de teste; não importa a aplicação nem executa consultas à base de dados. A importação da aplicação foi validada separadamente com valores de configuração de teste; isso não comprova o funcionamento das rotas nem a existência das tabelas SQLite.
 
 > [!WARNING]
 > **Não execute comandos Alembic como parte da reinstalação do ambiente.** A reinstalação de pacotes não requer alterações à base de dados. O procedimento elimina e recria apenas `.venv`; os ficheiros SQLite (`database.db` e `pizzaria.db`) e o ficheiro `.env`, se existir, não são alterados.
@@ -767,7 +786,7 @@ Depois, execute o bloco de reparação/atualização acima. Não repita o bloco 
 ### Iniciar a aplicação em Linux, macOS e Codespaces
 
 > [!WARNING]
-> A instalação das dependências não corrige o erro de sintaxe atual em `auth_routes.py` (`dic_info {"sub": ...}`). Se `ACCESS_TOKEN_EXPIRE_MINUTES` não for um inteiro, a configuração também falha antes da importação das rotas. Enquanto existir qualquer um destes erros, `/docs` não fica disponível.
+> A aplicação iniciou na validação desta revisão com `ACCESS_TOKEN_EXPIRE_MINUTES` inteiro e configurações de teste. Se `ACCESS_TOKEN_EXPIRE_MINUTES` não for inteiro, a conversão em `main.py` falha antes de o servidor iniciar. O Pydantic v2 pode emitir um aviso não fatal devido à opção `orm_mode` em `UserSchema.Config`.
 
 **Linux ou macOS:**
 
@@ -840,7 +859,7 @@ python3 -m venv .venv
 ./.venv/bin/python -c "from passlib.context import CryptContext; context = CryptContext(schemes=['bcrypt'], deprecated='auto'); hashed = context.hash('teste-ambiente'); assert context.verify('teste-ambiente', hashed); print('Verificação bcrypt OK.')"
 ```
 
-O último comando verifica apenas que Passlib e bcrypt conseguem criar e verificar um hash de teste; não importa a aplicação nem executa consultas à base de dados. A aplicação continua sem poder arrancar enquanto persistir o erro de sintaxe em `auth_routes.py`.
+O último comando verifica apenas que Passlib e bcrypt conseguem criar e verificar um hash de teste; não importa a aplicação nem executa consultas à base de dados. A importação da aplicação foi validada separadamente com valores de configuração de teste; isso não comprova o funcionamento das rotas nem a existência das tabelas SQLite.
 
 > [!WARNING]
 > **Não execute comandos Alembic como parte da reinstalação do ambiente.** A reinstalação de pacotes não requer alterações à base de dados. O procedimento elimina e recria apenas `.venv`; os ficheiros SQLite (`database.db` e `pizzaria.db`) e o ficheiro `.env`, se existir, não são alterados.
@@ -922,25 +941,25 @@ O terminal Bash usa `rm -i` para pedir confirmação antes de apagar cada fichei
 
 | Método | Caminho | Comportamento no código atual |
 |---|---|---|
-| `GET` | `/auth/` | Deverá devolver uma mensagem introdutória depois de corrigido o erro de sintaxe que atualmente impede a importação da aplicação. |
-| `POST` | `/auth/register` | Recebe `UserSchema` com `name`, `email`, `password`, `active` e `admin`. Depois de a aplicação poder arrancar, a referência a `users.name` falha porque o modelo define `users.username`. |
-| `POST` | `/auth/login` | Recebe `LoginSchema`. Depois de corrigido o erro de sintaxe, credenciais inválidas levam a `400`; credenciais válidas levam a `AttributeError` porque `authenticate_user()` devolve `True`, mas a rota tenta ler `user.id`. A construção do token tenta assinar um JWT, mas não chega a ser executada no estado atual. |
-| `GET` | `/orders/` | Devolve uma mensagem introdutória do conjunto de rotas de encomendas, caso a aplicação consiga arrancar. |
+| `GET` | `/auth/` | Devolve `{"message": "Auth router begins here"}`; resposta `200` confirmada por pedido HTTP nesta revisão. |
+| `POST` | `/auth/register` | Recebe `UserSchema` com `name`, `email`, `password`, `active` e `admin`. A expressão da consulta referencia `users.name`, mas o modelo define `users.username`, e falha antes do hash/SQL. |
+| `POST` | `/auth/login` | Recebe `LoginSchema`. Se a consulta à tabela funcionar, credenciais inválidas levam a `400`; credenciais válidas fazem `authenticate_user()` devolver `True` e a rota falha ao tentar ler `user.id`. A função de token usa `jwt.encode`, mas não é alcançada nesse fluxo. |
+| `GET` | `/orders/` | Devolve `{"message": "Orders router begins here"}`; resposta `200` confirmada por pedido HTTP nesta revisão. |
 | `POST` | `/orders/register_order` | Recebe `OrderSchema` com `user_id`, mas chama `Order()` sem os argumentos `email` e `status` requeridos pelo construtor. |
 
-O FastAPI fornece a documentação em `/docs` e o esquema OpenAPI em `/openapi.json` quando a aplicação pode ser importada. Atualmente, o erro de sintaxe em `auth_routes.py` impede o arranque, pelo que estes endereços não estão disponíveis. Depois de corrigido, a aplicação não define uma rota para `/`, pelo que `http://127.0.0.1:8000/` deverá responder `404`.
+O FastAPI fornece a documentação em `/docs` e o esquema OpenAPI em `/openapi.json`; ambos ficaram acessíveis durante a verificação. O esquema listou os cinco caminhos da tabela. A aplicação não define uma rota para `/`, pelo que `http://127.0.0.1:8000/` respondeu `404`.
 
 > [!WARNING]
-> Não use credenciais reais nestas rotas. Atualmente a aplicação nem sequer arranca devido a um erro de sintaxe. Depois de corrigido, o registo, o login, a criação de encomendas e a geração de tokens continuam com as falhas descritas nesta secção. Uma aplicação real exige HTTPS, proteção dos registos, tratamento seguro de erros e armazenamento adequado da palavra-passe.
+> Não use credenciais reais nestas rotas. A aplicação arranca com configuração válida, mas o registo, o login e a criação de encomendas continuam com as falhas descritas nesta secção. Uma aplicação real exige HTTPS, proteção dos registos, tratamento seguro de erros e armazenamento adequado da palavra-passe.
 
 ---
 
 ## Estado atual
 
-- `auth_routes.py` contém uma expressão inválida (`dic_info {"sub": ...}`) em `create_token()`. A aplicação não importa e o servidor não arranca até este erro de sintaxe ser corrigido.
-- Depois de corrigida a sintaxe, o registo continua a consultar `users.name` em vez de `users.username`; o login recebe um booleano e tenta aceder a `user.id`; e `create_order()` chama `Order()` sem `email` e `status`.
-- `create_token()` contém código para assinar um JWT com a configuração carregada por `main.py`, mas depende da correção da sintaxe e de uma chave/algoritmo válidos. `active=null` no registo pode passar `None` como palavra-passe; `is_admin` não é persistido como coluna; e `OrderItem` chama um método inexistente. Ver [Problemas conhecidos ao executar](#problemas-conhecidos-ao-executar) e [Modelo de dados](#modelo-de-dados).
-- As rotas de encomendas são incompletas: existe uma tentativa de criação, mas não há operações funcionais para criar, consultar, alterar ou cancelar encomendas.
+- `main.py` carrega `ACCESS_TOKEN_EXPIRE_MINUTES` como inteiro; um valor não numérico impede a importação. Com valor válido, a importação e o arranque foram verificados, mas a configuração de `UserSchema` gera um aviso de compatibilidade com Pydantic v2.
+- O registo referencia `users.name` em vez de `users.username`; o login recebe um booleano e tenta aceder a `user.id`; e `create_order()` chama `Order()` sem `email` e `status`.
+- `create_token()` contém código para assinar um JWT e depende de uma chave/algoritmo válidos; a rota de login não chega a esse código após credenciais válidas. `active=null` no registo pode passar `None` como palavra-passe; `is_admin` não é persistido como coluna; e `OrderItem` chama um método inexistente. Ver [Problemas conhecidos ao executar](#problemas-conhecidos-ao-executar) e [Modelo de dados](#modelo-de-dados).
+- As rotas de encomendas são incompletas: `GET /orders/` é demonstrativa e a tentativa de criação em `POST /orders/register_order` falha antes de persistir; não há operações funcionais para consultar, alterar ou cancelar encomendas.
 
 Este projeto ainda não está pronto para produção nem para processar credenciais reais.
 
